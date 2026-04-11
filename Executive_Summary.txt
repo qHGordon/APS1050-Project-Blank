@@ -1,0 +1,253 @@
+================================================================================
+DeSci Publishing: A Decentralized Academic Publishing Platform
+Executive Summary
+APS1050 | Blockchain Technology | April 2026
+================================================================================
+
+
+1. OVERVIEW
+-----------
+DeSci Publishing is a decentralized application (DApp) built on the Ethereum
+blockchain that transforms academic publishing into an open, transparent, and
+incentive-aligned process. Traditional academic publishing is dominated by
+centralized intermediaries that charge high access fees, delay dissemination of
+research, and provide no direct financial rewards to authors. This platform
+addresses these structural problems by placing the publishing infrastructure on
+a public blockchain, making papers permanently accessible, citation records
+tamper-proof, and author compensation automatic.
+
+The DApp allows researchers to publish papers by linking their work to
+IPFS-hosted PDFs, register multiple co-authors with customizable revenue-sharing
+ratios, record on-chain citation relationships between papers, and receive ETH
+tips directly from readers with automatic proportional distribution to all
+co-authors. The result is a self-contained academic ecosystem where reputation
+(citation count), access (IPFS link), and reward (ETH tips) are all managed
+without any central authority.
+
+
+2. SEED DAPP ATTRIBUTION
+------------------------
+This project is based on the solidity-nextjs-starter by Tom Hirst, available at:
+https://github.com/tomhirst/solidity-nextjs-starter
+
+The seed DApp is a minimal full-stack Ethereum starter consisting of a Greeter
+smart contract with two functions — greet() to read a string and setGreeting()
+to write a string — and a Next.js frontend with a wallet connect button, a text
+display, and a single input field. It serves as an educational scaffold
+demonstrating wallet connection, contract read/write, and basic ethers.js
+integration.
+
+The seed DApp's Greeter contract is preserved in the project repository as
+contracts/Greeter.sol for direct comparison. The six major modifications
+described below transformed this minimal starting point into a feature-rich
+publishing platform, replacing every component of both the smart contract and
+the frontend.
+
+
+3. SIX MAJOR MODIFICATIONS
+---------------------------
+Each modification satisfies the requirement of changes at both the smart
+contract level (Solidity) and the frontend level (JavaScript/HTML). Contract-
+level changes involve new data structures, new or modified functions, and new
+events. Frontend-level changes involve new UI components, new user interaction
+flows, and new JavaScript logic.
+
+
+MODIFICATION 1: Paper Data Structure and Publishing System
+  Files changed:
+    - contracts/DeSciPublishing.sol  (struct Paper, mapping papers,
+                                      paperCount, publishPaper(), getPaper())
+    - index.html                     (tab layout, publish form HTML,
+                                      paper card grid HTML, loadAllPapers()
+                                      and renderPapers() in JS)
+
+  [Contract] Replaced the single string state variable (greeting) with a rich
+  Paper struct containing seven fields: id, title, ipfsHash, authors[], shares[],
+  citationCount, and totalTips. Added a mapping(uint256 => Paper) database and a
+  paperCount counter. Replaced setGreeting() with publishPaper() which accepts
+  title, IPFS hash, author arrays, share arrays, and cited paper IDs. Replaced
+  greet() with getPaper() which returns the full struct. This modification
+  fundamentally redefines the contract from a greeting store to a structured
+  publishing registry.
+
+  [Frontend] Replaced the single text input and display with a full two-tab
+  interface. The Publish Paper tab provides form fields for title and IPFS hash.
+  The Browse Papers tab renders a card grid where each card displays the paper
+  ID badge, title, author information, metadata badges, and action controls.
+  JavaScript logic fetches all papers using a loop over paperCount and populates
+  the grid dynamically.
+
+
+MODIFICATION 2: Multi-Author Support with Revenue Sharing
+  Files changed:
+    - contracts/DeSciPublishing.sol  (Paper.authors[], Paper.shares[],
+                                      require() validations in publishPaper(),
+                                      .transfer() loop in tipPaper())
+    - index.html                     (addAuthorRow() function, author row HTML,
+                                      updateSharesTotal() validation in JS,
+                                      author tags in renderPapers())
+
+  [Contract] Extended the Paper struct with address payable[] authors and
+  uint256[] shares arrays to support an arbitrary number of co-authors. Added
+  two require() validations: authors and shares arrays must be the same length,
+  and shares must sum to exactly 100. The tipPaper() function implements automatic
+  payment splitting by iterating over all authors and calling .transfer() with
+  each author's proportional share. This eliminates the need for any manual
+  revenue distribution between collaborators.
+
+  [Frontend] Added a dynamic author management UI with an Add Author button that
+  appends new rows, each containing a wallet address input and a share percentage
+  input. A real-time share total indicator turns green when shares reach 100%
+  and red otherwise, providing immediate feedback. JavaScript validation before
+  submission checks address validity and enforces the 100% constraint, mirroring
+  the on-chain checks and preventing wasted gas on failed transactions.
+
+
+MODIFICATION 3: On-Chain Citation Tracking
+  Files changed:
+    - contracts/DeSciPublishing.sol  (Paper.citationCount, _citedPaperIds
+                                      parameter in publishPaper(), citation
+                                      increment loop, PaperCited event)
+    - index.html                     (citation input field HTML, citation badge
+                                      in renderPapers(), setSort('most-cited')
+                                      sort logic in JS)
+
+  [Contract] Added a _citedPaperIds parameter to publishPaper(), allowing
+  authors to declare which existing papers their work references at publication
+  time. The function loops over the array and increments citationCount on each
+  valid referenced paper, emitting a PaperCited event for each relationship.
+  Citations are validated to ensure they reference only previously published
+  papers (citedId > 0 && citedId < newPaperId). This creates an immutable,
+  on-chain citation graph that cannot be manipulated after the fact.
+
+  [Frontend] Added a Cited Paper IDs input field in the publish form with
+  instructional hint text. The frontend parses comma-separated IDs and passes
+  them to the contract. Each paper card displays a Citations badge showing the
+  cumulative citation count. A Sort by Most Cited button re-orders the paper
+  grid by citation count descending, enabling readers to identify the most
+  influential works in the registry.
+
+
+MODIFICATION 4: ETH Tipping with Automatic Revenue Distribution
+  Files changed:
+    - contracts/DeSciPublishing.sol  (tipPaper() payable function,
+                                      Paper.totalTips, PaperTipped event,
+                                      proportional .transfer() per author)
+    - index.html                     (tip input + Send Tip button HTML in
+                                      renderPapers(), tipPaper() async
+                                      function in JS, tips badge display,
+                                      setSort('most-tipped') sort logic)
+
+  [Contract] Added a new payable function tipPaper() which accepts ETH and
+  distributes it proportionally to all co-authors using their registered share
+  ratios. The function validates paper existence and a non-zero tip amount, then
+  calculates each author's entitlement as (msg.value * shares[i]) / 100 and
+  calls .transfer() immediately. Cumulative tips are tracked in totalTips per
+  paper. This function has no equivalent in the seed DApp, representing a wholly
+  new payable capability that enables a direct reader-to-researcher funding
+  channel without any platform intermediary.
+
+  [Frontend] Added an inline tipping widget to each paper card consisting of an
+  ETH amount input field and a Send Tip button. JavaScript passes the entered
+  amount as msg.value via ethers.js. A Tips badge on the card displays the
+  formatted ETH total received. A Sort by Most Tipped sort mode allows discovery
+  of papers with the greatest reader financial support. After a successful tip
+  transaction, the paper list auto-refreshes to reflect updated totals.
+
+
+MODIFICATION 5: IPFS Decentralized Storage Integration
+  Files changed:
+    - contracts/DeSciPublishing.sol  (Paper.ipfsHash string field,
+                                      _ipfsHash parameter in publishPaper())
+    - index.html                     (IPFS hash input field HTML in publish
+                                      form, IPFS badge and View PDF anchor
+                                      tag in renderPapers())
+
+  [Contract] Added an ipfsHash string field to the Paper struct to store the
+  IPFS Content Identifier (CID) of the paper's PDF file. By storing the hash
+  on-chain rather than a centralized URL, the reference is permanent and the
+  content is verifiable: any reader can independently confirm that the file at
+  that IPFS address matches what was registered. This makes the publishing record
+  censorship-resistant, as no single server operator can remove the paper.
+
+  [Frontend] Added an IPFS Hash input field in the Publish Paper form with
+  guidance text directing users to upload to services such as Pinata or
+  web3.storage before submitting. Each paper card displays a truncated IPFS badge
+  and a View PDF link that opens ipfs.io/ipfs/<hash> in a new tab, giving any
+  reader immediate access to the full paper without any login or paywall.
+
+
+MODIFICATION 6: Event-Driven Architecture and Enhanced User Interface
+  Files changed:
+    - contracts/DeSciPublishing.sol  (PaperPublished event, PaperTipped event,
+                                      PaperCited event, public paperCount)
+    - index.html                     (status banner HTML, toast container HTML,
+                                      showToast() function, connectWallet()
+                                      network detection + wallet_switchEthereumChain,
+                                      search input + oninput handler,
+                                      sort buttons + setSort() function,
+                                      auto-refresh calls in publishPaper()
+                                      and tipPaper())
+
+  [Contract] Added three Solidity events absent from the seed DApp:
+  PaperPublished (emitted on successful publication), PaperTipped (emitted on
+  each tip with the ETH amount), and PaperCited (emitted for each citation
+  relationship created). Made paperCount a public state variable to enable
+  efficient frontend enumeration of all papers without requiring an off-chain
+  index. These events provide a permanent, queryable audit log of all platform
+  activity on the blockchain.
+
+  [Frontend] Replaced the seed DApp's minimal single-page layout with a tabbed
+  interface, a live status banner (total papers, network name, wallet address),
+  a toast notification system for real-time transaction feedback, and automatic
+  network detection with programmatic switching to Sepolia via
+  wallet_switchEthereumChain. Added a full-text search bar filtering by title
+  and author address, and three sort modes (Newest, Most Cited, Most Tipped).
+  The paper list auto-refreshes after each publish or tip operation by re-calling
+  loadAllPapers() and re-rendering the grid.
+
+
+4. TECHNICAL IMPLEMENTATION
+----------------------------
+The smart contract is written in Solidity ^0.8.20 and compiled and deployed
+using Remix IDE on the Ethereum Sepolia testnet (Chain ID 11155111). The
+contract address is 0x0d7ba03b45cB1098E85a9C0C78f0b23eDDFb3Eea. The frontend
+is a single-page HTML5 application using vanilla JavaScript and ethers.js
+v6.13.4 for all Web3 interactions. No frontend framework was introduced,
+consistent with the project guideline that a framework change is not required.
+The original seed DApp used Next.js; this project intentionally avoids that
+dependency to keep the DApp portable and easy to run with a simple Python HTTP
+server.
+
+Off-chain PDF storage uses IPFS, with users uploading files to a pinning service
+of their choice (such as Pinata) and recording the resulting CID in the contract.
+The project repository preserves the original Greeter.sol from the seed DApp
+alongside DeSciPublishing.sol, and both contract and frontend files contain
+inline comments marking each modification with its corresponding [MOD N] label
+for traceability.
+
+Project file structure:
+  contracts/Greeter.sol           Original seed DApp contract (unmodified)
+  contracts/DeSciPublishing.sol   Modified contract with all 6 changes
+  index.html                      Frontend DApp (single-page, vanilla JS)
+  README.md                       Project documentation and modification list
+
+
+5. CONCLUSION
+-------------
+DeSci Publishing demonstrates that a minimal seed DApp can be systematically
+extended into a domain-specific platform through principled, layered
+modifications. Each of the six modifications introduced genuine user value:
+structured paper registration, equitable multi-author compensation, tamper-proof
+citation records, direct reader funding, censorship-resistant document access,
+and a responsive event-driven interface. Together they address real inefficiencies
+in academic publishing and illustrate how blockchain properties — immutability,
+transparency, and programmable money — can be applied to scholarly communication.
+The project is fully deployed on the Sepolia testnet and all features have been
+tested end-to-end.
+
+
+================================================================================
+Seed DApp: solidity-nextjs-starter by Tom Hirst
+Source: https://github.com/tomhirst/solidity-nextjs-starter
+================================================================================

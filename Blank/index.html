@@ -1,0 +1,823 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DeSci Publishing — Decentralized Science Platform</title>
+  <!--
+    ============================================================
+    FRONTEND for DeSci Publishing DApp
+
+    Seed DApp:  solidity-nextjs-starter by Tom Hirst
+    Source:     https://github.com/tomhirst/solidity-nextjs-starter
+
+    The seed DApp frontend was a Next.js page with:
+      - A wallet connect button
+      - A text display showing the current greeting
+      - An input field + button to set a new greeting
+
+    This frontend replaces it with a full academic publishing UI.
+    Each of the 6 major modifications has corresponding frontend changes:
+
+    MOD 1 (Paper Publishing System):
+      - Replaced single input/display with full publish form
+      - Paper cards with title, metadata, and IPFS link
+      - Browse tab with paper grid listing
+
+    MOD 2 (Multi-Author Revenue Sharing):
+      - Dynamic "add author" rows with wallet address + share %
+      - Real-time share total validation (must = 100%)
+      - Author tags displayed on each paper card with share info
+
+    MOD 3 (Citation Tracking):
+      - Citation input field in publish form
+      - Citation count badge on each paper card
+      - Sort-by-citations feature
+
+    MOD 4 (ETH Tipping):
+      - Inline tip input + send button on each paper card
+      - Total tips badge displayed per paper
+      - Sort-by-tips feature
+
+    MOD 5 (IPFS Integration):
+      - IPFS hash input in publish form
+      - "View PDF" link on each card → opens ipfs.io gateway
+      - IPFS badge showing truncated hash
+
+    MOD 6 (Event-Driven UI):
+      - Real-time toast notifications for all transactions
+      - Auto-refresh paper list after publish/tip
+      - Network & wallet status banner
+      - Search + sort controls powered by paperCount enumeration
+    ============================================================
+  -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/6.13.4/ethers.umd.min.js"></script>
+  <style>
+    /* ===== Reset & Variables ===== */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --primary: #6C5CE7;
+      --primary-dark: #5A4BD1;
+      --primary-light: rgba(108,92,231,0.08);
+      --accent: #00B894;
+      --accent-dark: #00A381;
+      --bg: #F8F9FD;
+      --card: #FFFFFF;
+      --text: #2D3436;
+      --text-light: #636E72;
+      --border: #DFE6E9;
+      --danger: #D63031;
+      --radius: 12px;
+      --shadow: 0 2px 12px rgba(0,0,0,0.08);
+    }
+    body {
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+
+    /* ===== Navbar ===== */
+    .navbar {
+      background: linear-gradient(135deg, var(--primary), #a29bfe);
+      color: #fff;
+      padding: 16px 32px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      box-shadow: 0 2px 16px rgba(108,92,231,0.3);
+      position: sticky; top: 0; z-index: 100;
+    }
+    .navbar h1 { font-size: 1.4rem; font-weight: 700; }
+    .navbar h1 span { opacity: 0.8; font-weight: 400; }
+    .navbar-right { display: flex; align-items: center; gap: 12px; }
+    #walletBtn {
+      background: rgba(255,255,255,0.2);
+      border: 1px solid rgba(255,255,255,0.4);
+      color: #fff; padding: 10px 20px; border-radius: 8px;
+      cursor: pointer; font-size: 0.9rem; font-weight: 600; transition: all 0.2s;
+    }
+    #walletBtn:hover { background: rgba(255,255,255,0.35); }
+    #walletBtn.connected { background: var(--accent); border-color: var(--accent); }
+
+    /* ===== Layout ===== */
+    .container { max-width: 1100px; margin: 0 auto; padding: 24px; }
+
+    /* ===== Status Banner [MOD 6] ===== */
+    .status-banner {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 16px 24px; margin-bottom: 24px;
+      display: flex; justify-content: space-between; align-items: center;
+      box-shadow: var(--shadow);
+    }
+    .status-banner .info { display: flex; gap: 32px; }
+    .info-item { text-align: center; }
+    .info-item .label { font-size: 0.75rem; color: var(--text-light); text-transform: uppercase; letter-spacing: 0.5px; }
+    .info-item .value { font-size: 1.2rem; font-weight: 700; color: var(--primary); }
+
+    /* ===== Tabs ===== */
+    .tabs {
+      display: flex; gap: 4px; margin-bottom: 24px;
+      background: var(--card); border-radius: var(--radius); padding: 4px;
+      box-shadow: var(--shadow);
+    }
+    .tab-btn {
+      flex: 1; padding: 12px; border: none; background: transparent;
+      border-radius: 8px; font-size: 0.95rem; font-weight: 600;
+      color: var(--text-light); cursor: pointer; transition: all 0.2s;
+    }
+    .tab-btn:hover { background: #f0f0f5; }
+    .tab-btn.active { background: var(--primary); color: #fff; }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
+    /* ===== Card ===== */
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 28px; margin-bottom: 20px;
+      box-shadow: var(--shadow);
+    }
+    .card h2 { font-size: 1.2rem; margin-bottom: 20px; color: var(--primary); }
+
+    /* ===== Form ===== */
+    .form-group { margin-bottom: 18px; }
+    .form-group label { display: block; font-weight: 600; font-size: 0.85rem; margin-bottom: 6px; }
+    .form-group .hint { font-size: 0.78rem; color: var(--text-light); margin-bottom: 6px; }
+    .form-group input, .form-group textarea {
+      width: 100%; padding: 10px 14px; border: 1px solid var(--border);
+      border-radius: 8px; font-size: 0.95rem; font-family: inherit; transition: border 0.2s;
+    }
+    .form-group input:focus, .form-group textarea:focus {
+      outline: none; border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(108,92,231,0.1);
+    }
+    textarea { resize: vertical; min-height: 60px; }
+
+    /* ===== Author Rows [MOD 2] ===== */
+    .author-row { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; }
+    .author-row input.addr { flex: 3; }
+    .author-row input.share { flex: 1; max-width: 100px; text-align: center; }
+    .author-row .remove-btn {
+      background: var(--danger); color: #fff; border: none;
+      width: 32px; height: 32px; border-radius: 50%; cursor: pointer;
+      font-size: 1rem; display: flex; align-items: center; justify-content: center;
+    }
+    .author-row .remove-btn:hover { opacity: 0.8; }
+    .add-author-btn {
+      background: none; border: 1px dashed var(--primary); color: var(--primary);
+      padding: 8px 16px; border-radius: 8px; cursor: pointer;
+      font-size: 0.85rem; font-weight: 600; transition: all 0.2s;
+    }
+    .add-author-btn:hover { background: var(--primary-light); }
+
+    /* ===== Buttons ===== */
+    .btn {
+      padding: 12px 28px; border: none; border-radius: 8px;
+      font-size: 0.95rem; font-weight: 700; cursor: pointer;
+      transition: all 0.2s; display: inline-flex; align-items: center; gap: 8px;
+    }
+    .btn-primary { background: var(--primary); color: #fff; }
+    .btn-primary:hover { background: var(--primary-dark); transform: translateY(-1px); }
+    .btn-accent { background: var(--accent); color: #fff; }
+    .btn-accent:hover { background: var(--accent-dark); transform: translateY(-1px); }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+
+    /* ===== Paper Cards [MOD 1] ===== */
+    .paper-grid { display: flex; flex-direction: column; gap: 16px; }
+    .paper-card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 24px; box-shadow: var(--shadow);
+      transition: transform 0.15s, box-shadow 0.15s;
+    }
+    .paper-card:hover { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(0,0,0,0.1); }
+    .paper-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 12px; }
+    .paper-id {
+      background: var(--primary); color: #fff; padding: 2px 10px;
+      border-radius: 20px; font-size: 0.78rem; font-weight: 700; white-space: nowrap;
+    }
+    .paper-title { font-size: 1.1rem; font-weight: 700; flex: 1; margin-right: 12px; }
+
+    /* ===== Meta Badges [MOD 3,4,5] ===== */
+    .paper-meta { display: flex; gap: 12px; margin: 12px 0; flex-wrap: wrap; }
+    .meta-badge {
+      font-size: 0.82rem; padding: 4px 12px; border-radius: 20px; font-weight: 600;
+    }
+    .meta-badge.citations { background: #FFEAA7; color: #6C5C00; }
+    .meta-badge.tips { background: #DFE6E9; color: var(--text); }
+    .meta-badge.ipfs { background: #81ECEC; color: #006266; }
+
+    /* ===== Author Tags [MOD 2] ===== */
+    .paper-authors { font-size: 0.85rem; color: var(--text-light); margin-bottom: 12px; }
+    .author-tag {
+      display: inline-block; background: #F0F0F5; padding: 2px 10px;
+      border-radius: 12px; margin: 2px 4px 2px 0;
+      font-family: 'Courier New', monospace; font-size: 0.78rem;
+    }
+
+    /* ===== Tip Row [MOD 4] ===== */
+    .tip-inline {
+      display: flex; gap: 8px; align-items: center;
+      margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border);
+    }
+    .tip-inline input {
+      width: 120px; padding: 8px 12px; border: 1px solid var(--border);
+      border-radius: 8px; font-size: 0.9rem;
+    }
+    .tip-inline input:focus { outline: none; border-color: var(--accent); }
+
+    /* ===== Search & Sort [MOD 6] ===== */
+    .search-bar { margin-bottom: 20px; position: relative; }
+    .search-bar input {
+      width: 100%; padding: 12px 16px 12px 42px;
+      border: 1px solid var(--border); border-radius: var(--radius);
+      font-size: 0.95rem; background: var(--card); box-shadow: var(--shadow);
+    }
+    .search-bar input:focus { outline: none; border-color: var(--primary); }
+    .search-bar::before {
+      content: "\1F50D"; position: absolute; left: 14px; top: 50%;
+      transform: translateY(-50%); font-size: 1.1rem;
+    }
+    .sort-controls { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; align-items: center; }
+    .sort-btn {
+      padding: 6px 14px; border: 1px solid var(--border); background: var(--card);
+      border-radius: 20px; font-size: 0.82rem; font-weight: 600;
+      cursor: pointer; color: var(--text-light); transition: all 0.2s;
+    }
+    .sort-btn:hover { border-color: var(--primary); color: var(--primary); }
+    .sort-btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+
+    /* ===== Toast [MOD 6] ===== */
+    .toast-container {
+      position: fixed; top: 80px; right: 24px; z-index: 999;
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .toast {
+      padding: 12px 20px; border-radius: 8px; color: #fff;
+      font-size: 0.9rem; font-weight: 600; max-width: 360px;
+      animation: slideIn 0.3s ease, fadeOut 0.3s ease 3s forwards;
+    }
+    .toast.success { background: var(--accent); }
+    .toast.error { background: var(--danger); }
+    .toast.info { background: var(--primary); }
+    @keyframes slideIn { from { transform: translateX(100%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+    @keyframes fadeOut { to { opacity: 0; transform: translateY(-10px); } }
+
+    /* ===== Empty State ===== */
+    .empty-state { text-align: center; padding: 60px 20px; color: var(--text-light); }
+    .empty-state .icon { font-size: 3rem; margin-bottom: 12px; }
+
+    /* ===== Spinner ===== */
+    .spinner {
+      display: inline-block; width: 18px; height: 18px;
+      border: 2px solid rgba(255,255,255,0.3); border-top-color: #fff;
+      border-radius: 50%; animation: spin 0.6s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ===== Seed DApp Comparison Banner ===== */
+    .seed-banner {
+      background: linear-gradient(135deg, #ffeaa7, #fdcb6e);
+      border-radius: var(--radius); padding: 16px 24px; margin-bottom: 24px;
+      font-size: 0.85rem; color: #6C5C00;
+    }
+    .seed-banner strong { display: block; margin-bottom: 4px; }
+
+    /* ===== Responsive ===== */
+    @media (max-width: 768px) {
+      .navbar { padding: 12px 16px; flex-direction: column; gap: 10px; }
+      .container { padding: 16px; }
+      .status-banner { flex-direction: column; gap: 12px; }
+      .status-banner .info { gap: 16px; }
+      .author-row { flex-direction: column; }
+      .author-row input.addr, .author-row input.share { max-width: 100%; }
+      .tip-inline { flex-wrap: wrap; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ===== Navbar ===== -->
+  <nav class="navbar">
+    <h1>DeSci Publishing <span>| Decentralized Science Platform</span></h1>
+    <div class="navbar-right">
+      <button id="walletBtn" onclick="connectWallet()">Connect Wallet</button>
+    </div>
+  </nav>
+
+  <!-- ===== Toasts [MOD 6] ===== -->
+  <div class="toast-container" id="toastContainer"></div>
+
+  <div class="container">
+
+    <!-- ===== Seed DApp Attribution ===== -->
+    <div class="seed-banner">
+      <strong>Seed DApp Attribution</strong>
+      Based on <a href="https://github.com/tomhirst/solidity-nextjs-starter" target="_blank" style="color:#6C5C00;">
+      solidity-nextjs-starter</a> by Tom Hirst — a simple Greeter DApp with read/write string storage.
+      This platform introduces 6 major modifications transforming it into a decentralized science publishing system.
+    </div>
+
+    <!-- ===== Status Banner [MOD 6] ===== -->
+    <div class="status-banner">
+      <div class="info">
+        <div class="info-item">
+          <div class="label">Total Papers</div>
+          <div class="value" id="totalPapers">--</div>
+        </div>
+        <div class="info-item">
+          <div class="label">Network</div>
+          <div class="value" id="networkName">--</div>
+        </div>
+        <div class="info-item">
+          <div class="label">Your Address</div>
+          <div class="value" id="displayAddr" style="font-size:0.85rem;">Not connected</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== Tabs ===== -->
+    <div class="tabs">
+      <button class="tab-btn active" onclick="switchTab('browse')">Browse Papers</button>
+      <button class="tab-btn" onclick="switchTab('publish')">Publish Paper</button>
+    </div>
+
+    <!-- ================================================================
+         TAB: Browse Papers
+         [MOD 1] Paper listing replaces single greeting display
+         [MOD 3] Citation count badges
+         [MOD 4] Inline tipping
+         [MOD 5] IPFS link per paper
+         [MOD 6] Search + sort + auto-refresh
+    ================================================================= -->
+    <div class="tab-panel active" id="tab-browse">
+      <div class="search-bar">
+        <input type="text" id="searchInput" placeholder="Search papers by title, author address, or ID..." oninput="renderPapers()" />
+      </div>
+      <div class="sort-controls">
+        <span style="font-size:0.85rem; color:var(--text-light); line-height:2;">Sort by:</span>
+        <button class="sort-btn active" data-sort="newest" onclick="setSort('newest')">Newest</button>
+        <button class="sort-btn" data-sort="most-cited" onclick="setSort('most-cited')">Most Cited</button>
+        <button class="sort-btn" data-sort="most-tipped" onclick="setSort('most-tipped')">Most Tipped</button>
+      </div>
+      <div class="paper-grid" id="paperGrid">
+        <div class="empty-state">
+          <div class="icon">&#128218;</div>
+          <p>Connect your wallet and deploy the contract to browse papers.</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================================================================
+         TAB: Publish Paper
+         [MOD 1] Full publish form replaces single text input
+         [MOD 2] Dynamic author rows with share %
+         [MOD 3] Citation IDs input
+         [MOD 5] IPFS hash input
+    ================================================================= -->
+    <div class="tab-panel" id="tab-publish">
+      <div class="card">
+        <h2>Publish a New Paper</h2>
+
+        <!-- [MOD 1] Title field — replaces greeting input -->
+        <div class="form-group">
+          <label>Paper Title</label>
+          <input type="text" id="inputTitle" placeholder="e.g. Quantum-Resistant Blockchain Consensus" />
+        </div>
+
+        <!-- [MOD 5] IPFS hash field — new, no equivalent in seed DApp -->
+        <div class="form-group">
+          <label>IPFS Hash (PDF)</label>
+          <div class="hint">Upload your paper PDF to IPFS first (e.g. via Pinata or web3.storage), then paste the CID here.</div>
+          <input type="text" id="inputHash" placeholder="e.g. QmX4zdB3rGs3oPiz7kME4MB2YnBKLFaXJVGMpyvSCbAdR9" />
+        </div>
+
+        <!-- [MOD 2] Dynamic author rows with share validation -->
+        <div class="form-group">
+          <label>Authors &amp; Revenue Shares</label>
+          <div class="hint">Add co-authors with wallet addresses. Shares must total exactly 100%.</div>
+          <div id="authorsContainer"></div>
+          <button class="add-author-btn" onclick="addAuthorRow()" style="margin-top:8px;">+ Add Author</button>
+          <div style="margin-top:8px; font-size:0.85rem; color:var(--text-light);">
+            Total shares: <strong id="sharesTotal">0</strong>%
+          </div>
+        </div>
+
+        <!-- [MOD 3] Citation input field -->
+        <div class="form-group">
+          <label>Cited Paper IDs (References)</label>
+          <div class="hint">Enter the IDs of papers this work cites, separated by commas. This will update their citation counts on-chain.</div>
+          <input type="text" id="inputCitations" placeholder="e.g. 1, 3, 5" />
+        </div>
+
+        <button class="btn btn-primary" onclick="publishPaper()" id="publishBtn">Publish Paper</button>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- ===== JavaScript ===== -->
+  <script>
+    // ============================================================
+    //  CONTRACT CONFIG — Update after deploying to your network
+    // ============================================================
+    const CONTRACT_ADDRESS = "0x0d7ba03b45cB1098E85a9C0C78f0b23eDDFb3Eea"; // Sepolia Testnet
+
+    const CONTRACT_ABI = [
+      {"anonymous":false,"inputs":[{"indexed":true,"internalType":"uint256","name":"citedId","type":"uint256"},{"indexed":false,"internalType":"uint256","name":"citingId","type":"uint256"}],"name":"PaperCited","type":"event"},
+      {"anonymous":false,"inputs":[{"indexed":true,"internalType":"uint256","name":"id","type":"uint256"},{"indexed":false,"internalType":"string","name":"title","type":"string"}],"name":"PaperPublished","type":"event"},
+      {"anonymous":false,"inputs":[{"indexed":true,"internalType":"uint256","name":"id","type":"uint256"},{"indexed":false,"internalType":"uint256","name":"amount","type":"uint256"}],"name":"PaperTipped","type":"event"},
+      {"inputs":[{"internalType":"uint256","name":"_paperId","type":"uint256"}],"name":"getPaper","outputs":[{"internalType":"uint256","name":"id","type":"uint256"},{"internalType":"string","name":"title","type":"string"},{"internalType":"string","name":"ipfsHash","type":"string"},{"internalType":"address payable[]","name":"authors","type":"address[]"},{"internalType":"uint256[]","name":"shares","type":"uint256[]"},{"internalType":"uint256","name":"citationCount","type":"uint256"},{"internalType":"uint256","name":"totalTips","type":"uint256"}],"stateMutability":"view","type":"function"},
+      {"inputs":[],"name":"paperCount","outputs":[{"internalType":"uint256","name":"","type":"uint256"}],"stateMutability":"view","type":"function"},
+      {"inputs":[{"internalType":"string","name":"_title","type":"string"},{"internalType":"string","name":"_ipfsHash","type":"string"},{"internalType":"address payable[]","name":"_authors","type":"address[]"},{"internalType":"uint256[]","name":"_shares","type":"uint256[]"},{"internalType":"uint256[]","name":"_citedPaperIds","type":"uint256[]"}],"name":"publishPaper","outputs":[],"stateMutability":"nonpayable","type":"function"},
+      {"inputs":[{"internalType":"uint256","name":"_paperId","type":"uint256"}],"name":"tipPaper","outputs":[],"stateMutability":"payable","type":"function"}
+    ];
+
+    // ============================================================
+    //  GLOBAL STATE
+    // ============================================================
+    let provider = null;
+    let signer = null;
+    let contract = null;
+    let userAddress = "";
+    let allPapers = [];
+    let currentSort = "newest";
+
+    // ============================================================
+    //  WALLET CONNECTION
+    //  [MOD 6] Enhanced from seed DApp — adds network detection,
+    //  status banner updates, and event listeners for account changes
+    // ============================================================
+    // Wait for MetaMask to inject window.ethereum (up to 1 second)
+    async function waitForEthereum(ms) {
+      const deadline = Date.now() + ms;
+      while (Date.now() < deadline) {
+        if (typeof window.ethereum !== "undefined") return true;
+        await new Promise(r => setTimeout(r, 100));
+      }
+      return false;
+    }
+
+    async function connectWallet() {
+      const detected = await waitForEthereum(1000);
+      if (!detected) {
+        showToast("MetaMask not detected. Open this page via http://localhost:8080 (not file://)", "error");
+        return;
+      }
+      try {
+        const accounts = await window.ethereum.request({ method: "eth_requestAccounts" });
+        provider = new ethers.BrowserProvider(window.ethereum);
+        signer = await provider.getSigner();
+        userAddress = accounts[0];
+
+        // Update wallet button
+        const btn = document.getElementById("walletBtn");
+        btn.textContent = shortenAddr(userAddress);
+        btn.classList.add("connected");
+
+        // Update status banner
+        document.getElementById("displayAddr").textContent = shortenAddr(userAddress);
+        const network = await provider.getNetwork();
+        const chainId = Number(network.chainId);
+        const chainNames = {
+          1: "Mainnet", 11155111: "Sepolia", 17000: "Holesky",
+          10777: "Hoodi", 5: "Goerli", 137: "Polygon", 31337: "Localhost"
+        };
+        document.getElementById("networkName").textContent = chainNames[chainId] || "Chain " + chainId;
+
+        // Network check — contract is deployed on Sepolia (11155111)
+        const DEPLOYED_CHAIN_ID = 11155111;
+        if (chainId !== DEPLOYED_CHAIN_ID) {
+          showToast("Wrong network — switching to Sepolia automatically...", "info");
+          try {
+            // Ask MetaMask to switch to Sepolia automatically
+            await window.ethereum.request({
+              method: "wallet_switchEthereumChain",
+              params: [{ chainId: "0xaa36a7" }], // 0xaa36a7 = 11155111 (Sepolia)
+            });
+            // After switch, reload the page so everything re-initialises cleanly
+            location.reload();
+            return;
+          } catch (switchErr) {
+            // Chain not added yet in MetaMask — add it automatically
+            if (switchErr.code === 4902) {
+              try {
+                await window.ethereum.request({
+                  method: "wallet_addEthereumChain",
+                  params: [{
+                    chainId: "0xaa36a7",
+                    chainName: "Sepolia Test Network",
+                    nativeCurrency: { name: "SepoliaETH", symbol: "ETH", decimals: 18 },
+                    rpcUrls: ["https://rpc.sepolia.org"],
+                    blockExplorerUrls: ["https://sepolia.etherscan.io"]
+                  }]
+                });
+                location.reload();
+                return;
+              } catch (addErr) {
+                showToast("Could not add Sepolia: " + addErr.message, "error");
+                return;
+              }
+            }
+            showToast("Could not switch network: " + switchErr.message, "error");
+            document.getElementById("walletBtn").textContent = "Wrong Network";
+            document.getElementById("walletBtn").classList.remove("connected");
+            return;
+          }
+        }
+
+        // Initialize contract
+        if (CONTRACT_ADDRESS !== "YOUR_CONTRACT_ADDRESS_HERE") {
+          contract = new ethers.Contract(CONTRACT_ADDRESS, CONTRACT_ABI, signer);
+          await loadAllPapers();
+        } else {
+          showToast("Set CONTRACT_ADDRESS in index.html after deploying.", "info");
+        }
+
+        showToast("Wallet connected!", "success");
+
+        // Auto-fill first author row
+        const firstAddr = document.querySelector('.author-row input.addr');
+        if (firstAddr && !firstAddr.value) firstAddr.value = userAddress;
+
+      } catch (err) {
+        showToast("Connection failed: " + err.message, "error");
+      }
+    }
+
+    // [MOD 6] Listen for wallet/network changes
+    if (window.ethereum) {
+      window.ethereum.on("accountsChanged", () => location.reload());
+      window.ethereum.on("chainChanged", () => location.reload());
+    }
+
+    // ============================================================
+    //  LOAD ALL PAPERS
+    //  [MOD 1] Replaces seed DApp's single greet() call with
+    //  a loop over paperCount to fetch all papers
+    //  [MOD 6] Uses paperCount for enumeration
+    // ============================================================
+    async function loadAllPapers() {
+      if (!contract) return;
+      try {
+        const count = await contract.paperCount();
+        const total = Number(count);
+        document.getElementById("totalPapers").textContent = total;
+
+        allPapers = [];
+        for (let i = 1; i <= total; i++) {
+          const p = await contract.getPaper(i);
+          allPapers.push({
+            id: Number(p.id),
+            title: p.title,
+            ipfsHash: p.ipfsHash,
+            authors: Array.from(p.authors),
+            shares: p.shares.map(s => Number(s)),
+            citationCount: Number(p.citationCount),
+            totalTips: p.totalTips
+          });
+        }
+        renderPapers();
+      } catch (err) {
+        showToast("Failed to load papers: " + err.message, "error");
+      }
+    }
+
+    // ============================================================
+    //  RENDER PAPER CARDS
+    //  [MOD 1] Paper cards replace single greeting text display
+    //  [MOD 2] Author tags with share percentages
+    //  [MOD 3] Citation count badge
+    //  [MOD 4] Inline tip input
+    //  [MOD 5] IPFS link to PDF
+    //  [MOD 6] Search filter + sort
+    // ============================================================
+    function renderPapers() {
+      const grid = document.getElementById("paperGrid");
+      const query = document.getElementById("searchInput").value.toLowerCase().trim();
+
+      // Search filter
+      let filtered = allPapers.filter(p => {
+        if (!query) return true;
+        if (p.title.toLowerCase().includes(query)) return true;
+        if (p.authors.some(a => a.toLowerCase().includes(query))) return true;
+        if (String(p.id) === query) return true;
+        return false;
+      });
+
+      // Sort
+      if (currentSort === "newest") {
+        filtered.sort((a, b) => b.id - a.id);
+      } else if (currentSort === "most-cited") {
+        filtered.sort((a, b) => b.citationCount - a.citationCount);
+      } else if (currentSort === "most-tipped") {
+        filtered.sort((a, b) => {
+          const aTips = typeof a.totalTips === "bigint" ? a.totalTips : BigInt(a.totalTips);
+          const bTips = typeof b.totalTips === "bigint" ? b.totalTips : BigInt(b.totalTips);
+          return bTips > aTips ? 1 : bTips < aTips ? -1 : 0;
+        });
+      }
+
+      if (filtered.length === 0) {
+        grid.innerHTML = '<div class="empty-state"><div class="icon">&#128270;</div><p>' +
+          (allPapers.length === 0 ? 'No papers published yet. Be the first!' : 'No papers match your search.') +
+          '</p></div>';
+        return;
+      }
+
+      grid.innerHTML = filtered.map(p => {
+        const tipsETH = ethers.formatEther(p.totalTips);
+        // [MOD 2] Display each author with their share percentage
+        const authorTags = p.authors.map((a, i) =>
+          '<span class="author-tag">' + shortenAddr(a) + ' (' + p.shares[i] + '%)</span>'
+        ).join(" ");
+
+        return '<div class="paper-card">' +
+          '<div class="paper-header">' +
+            '<span class="paper-title">' + escapeHtml(p.title) + '</span>' +
+            '<span class="paper-id">#' + p.id + '</span>' +
+          '</div>' +
+          '<div class="paper-authors"><strong>Authors:</strong> ' + authorTags + '</div>' +
+          '<div class="paper-meta">' +
+            '<span class="meta-badge citations">Citations: ' + p.citationCount + '</span>' +
+            '<span class="meta-badge tips">Tips: ' + tipsETH + ' ETH</span>' +
+            '<span class="meta-badge ipfs">IPFS: ' + p.ipfsHash.substring(0, 12) + '...</span>' +
+          '</div>' +
+          '<div class="tip-inline">' +
+            '<input type="number" step="0.001" min="0" placeholder="ETH amount" id="tipInput-' + p.id + '" />' +
+            '<button class="btn btn-accent" onclick="tipPaper(' + p.id + ')" style="padding:8px 16px;font-size:0.85rem;">Send Tip</button>' +
+            '<a href="https://ipfs.io/ipfs/' + p.ipfsHash + '" target="_blank" rel="noopener" ' +
+              'style="margin-left:auto;color:var(--primary);font-size:0.85rem;font-weight:600;text-decoration:none;">View PDF &rarr;</a>' +
+          '</div>' +
+        '</div>';
+      }).join("");
+    }
+
+    // ============================================================
+    //  SORTING [MOD 6]
+    // ============================================================
+    function setSort(mode) {
+      currentSort = mode;
+      document.querySelectorAll(".sort-btn").forEach(b => b.classList.remove("active"));
+      document.querySelector('.sort-btn[data-sort="' + mode + '"]').classList.add("active");
+      renderPapers();
+    }
+
+    // ============================================================
+    //  PUBLISH PAPER
+    //  [MOD 1] Replaces setGreeting(string) — sends full paper data
+    //  [MOD 2] Collects multiple authors + share validation
+    //  [MOD 3] Parses citation IDs
+    //  [MOD 5] Sends IPFS hash
+    //  [MOD 6] Toast notifications + auto-refresh
+    // ============================================================
+    async function publishPaper() {
+      if (!contract) { showToast("Connect wallet & set contract address first.", "error"); return; }
+
+      const title = document.getElementById("inputTitle").value.trim();
+      const ipfsHash = document.getElementById("inputHash").value.trim();
+      const citationsRaw = document.getElementById("inputCitations").value.trim();
+
+      if (!title) { showToast("Please enter a paper title.", "error"); return; }
+      if (!ipfsHash) { showToast("Please enter an IPFS hash.", "error"); return; }
+
+      // [MOD 2] Collect author rows
+      const rows = document.querySelectorAll(".author-row");
+      const authors = [];
+      const shares = [];
+      let totalShare = 0;
+
+      for (const row of rows) {
+        const addr = row.querySelector(".addr").value.trim();
+        const share = parseInt(row.querySelector(".share").value, 10);
+        if (!addr || !ethers.isAddress(addr)) {
+          showToast("Invalid author address: " + addr, "error"); return;
+        }
+        if (isNaN(share) || share <= 0) {
+          showToast("Each author must have a positive share.", "error"); return;
+        }
+        authors.push(addr);
+        shares.push(share);
+        totalShare += share;
+      }
+      if (authors.length === 0) { showToast("Add at least one author.", "error"); return; }
+      if (totalShare !== 100) { showToast("Shares total " + totalShare + "%, must be exactly 100%.", "error"); return; }
+
+      // [MOD 3] Parse cited paper IDs
+      const citedIds = citationsRaw
+        ? citationsRaw.split(",").map(s => parseInt(s.trim(), 10)).filter(n => !isNaN(n) && n > 0)
+        : [];
+
+      const btn = document.getElementById("publishBtn");
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner"></span> Publishing...';
+
+      try {
+        const tx = await contract.publishPaper(title, ipfsHash, authors, shares, citedIds);
+        showToast("Transaction submitted. Waiting for confirmation...", "info");
+        await tx.wait();
+        showToast("Paper published successfully!", "success");
+        // [MOD 6] Auto-refresh
+        await loadAllPapers();
+        document.getElementById("inputTitle").value = "";
+        document.getElementById("inputHash").value = "";
+        document.getElementById("inputCitations").value = "";
+        switchTab("browse");
+      } catch (err) {
+        showToast("Publish failed: " + (err.reason || err.message), "error");
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = "Publish Paper";
+      }
+    }
+
+    // ============================================================
+    //  TIP PAPER [MOD 4]
+    //  Entirely new — no payment functionality existed in seed DApp
+    // ============================================================
+    async function tipPaper(paperId) {
+      if (!contract) { showToast("Connect wallet first.", "error"); return; }
+      const input = document.getElementById("tipInput-" + paperId);
+      const amount = parseFloat(input.value);
+      if (isNaN(amount) || amount <= 0) {
+        showToast("Enter a valid tip amount.", "error"); return;
+      }
+      try {
+        const tx = await contract.tipPaper(paperId, { value: ethers.parseEther(amount.toString()) });
+        showToast("Tip sent! Waiting for confirmation...", "info");
+        await tx.wait();
+        showToast("Tipped " + amount + " ETH to paper #" + paperId + "!", "success");
+        input.value = "";
+        await loadAllPapers(); // [MOD 6] auto-refresh
+      } catch (err) {
+        showToast("Tip failed: " + (err.reason || err.message), "error");
+      }
+    }
+
+    // ============================================================
+    //  DYNAMIC AUTHOR ROWS [MOD 2]
+    //  New UI component — seed DApp had no concept of authors
+    // ============================================================
+    function addAuthorRow(addr, share) {
+      addr = addr || "";
+      share = share || "";
+      const container = document.getElementById("authorsContainer");
+      const row = document.createElement("div");
+      row.className = "author-row";
+      row.innerHTML =
+        '<input class="addr" type="text" placeholder="0x... wallet address" value="' + addr + '" />' +
+        '<input class="share" type="number" min="1" max="100" placeholder="%" value="' + share + '" oninput="updateSharesTotal()" />' +
+        '<button class="remove-btn" onclick="this.parentElement.remove(); updateSharesTotal();">&times;</button>';
+      container.appendChild(row);
+      updateSharesTotal();
+    }
+
+    function updateSharesTotal() {
+      const inputs = document.querySelectorAll(".author-row input.share");
+      let total = 0;
+      inputs.forEach(inp => { total += parseInt(inp.value, 10) || 0; });
+      const el = document.getElementById("sharesTotal");
+      el.textContent = total;
+      el.style.color = total === 100 ? "var(--accent)" : "var(--danger)";
+    }
+
+    // Initialize with one author row
+    addAuthorRow();
+
+    // ============================================================
+    //  TAB SWITCHING
+    // ============================================================
+    function switchTab(name) {
+      document.querySelectorAll(".tab-btn").forEach(btn => {
+        btn.classList.toggle("active", btn.textContent.toLowerCase().includes(name));
+      });
+      document.querySelectorAll(".tab-panel").forEach(panel => {
+        panel.classList.toggle("active", panel.id === "tab-" + name);
+      });
+    }
+
+    // ============================================================
+    //  UTILITIES
+    // ============================================================
+    function shortenAddr(addr) {
+      return addr.slice(0, 6) + "..." + addr.slice(-4);
+    }
+
+    function escapeHtml(text) {
+      const div = document.createElement("div");
+      div.appendChild(document.createTextNode(text));
+      return div.innerHTML;
+    }
+
+    // [MOD 6] Toast notification system — no feedback existed in seed DApp
+    function showToast(msg, type) {
+      type = type || "info";
+      const container = document.getElementById("toastContainer");
+      const toast = document.createElement("div");
+      toast.className = "toast " + type;
+      toast.textContent = msg;
+      container.appendChild(toast);
+      setTimeout(function() { toast.remove(); }, 3500);
+    }
+  </script>
+</body>
+</html>
